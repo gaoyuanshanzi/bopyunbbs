@@ -30,15 +30,6 @@ interface PostDetailData {
   isAdmin: boolean
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;')
-}
-
 function formatDate(dateStr: string): string {
   return new Date(dateStr).toLocaleString('ko-KR', {
     year: 'numeric', month: '2-digit', day: '2-digit',
@@ -65,13 +56,20 @@ interface CommentItemProps {
   depth: number
   isAdmin: boolean
   onReply: (parentId: number, parentAuthor: string) => void
-  onDeleteComment: (id: number) => void
+  onRefresh: () => void
 }
 
-function CommentItem({ comment, depth, isAdmin, onReply, onDeleteComment }: CommentItemProps) {
+function CommentItem({ comment, depth, isAdmin, onReply, onRefresh }: CommentItemProps) {
   const [showDeleteInput, setShowDeleteInput] = useState(false)
   const [deletePassword, setDeletePassword] = useState('')
   const [deleteError, setDeleteError] = useState('')
+
+  const [isEditing, setIsEditing] = useState(false)
+  const [editContent, setEditContent] = useState(comment.content)
+  const [editPassword, setEditPassword] = useState('')
+  const [editError, setEditError] = useState('')
+  const [editSubmitting, setEditSubmitting] = useState(false)
+
   const visualDepth = Math.min(depth, 4)
 
   const handleDelete = async () => {
@@ -90,9 +88,41 @@ function CommentItem({ comment, depth, isAdmin, onReply, onDeleteComment }: Comm
         setDeleteError(data.error || '삭제 실패')
         return
       }
-      onDeleteComment(comment.id)
+      onRefresh()
     } catch {
       setDeleteError('오류가 발생했습니다.')
+    }
+  }
+
+  const handleEditSubmit = async () => {
+    if (!editContent.trim()) {
+      setEditError('내용을 입력해주세요.')
+      return
+    }
+    if (!isAdmin && !editPassword) {
+      setEditError('비밀번호를 입력해주세요.')
+      return
+    }
+    setEditSubmitting(true)
+    setEditError('')
+    try {
+      const res = await fetch(`/api/comments/${comment.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: editContent, password: editPassword }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setEditError(data.error || '수정 실패')
+        return
+      }
+      setIsEditing(false)
+      setEditPassword('')
+      onRefresh()
+    } catch {
+      setEditError('오류가 발생했습니다.')
+    } finally {
+      setEditSubmitting(false)
     }
   }
 
@@ -102,7 +132,7 @@ function CommentItem({ comment, depth, isAdmin, onReply, onDeleteComment }: Comm
         <div className="flex items-center justify-between mb-1.5">
           <div className="flex items-center gap-2">
             {depth > 0 && <span className="text-gray-400 text-xs">↳</span>}
-            <span className="text-sm font-medium text-gray-700">{escapeHtml(comment.author)}</span>
+            <span className="text-sm font-medium text-gray-700">{comment.author}</span>
             <span className="text-xs text-gray-400">{formatDate(comment.created_at)}</span>
           </div>
           <div className="flex gap-2">
@@ -113,14 +143,72 @@ function CommentItem({ comment, depth, isAdmin, onReply, onDeleteComment }: Comm
               답글
             </button>
             <button
-              onClick={() => setShowDeleteInput(!showDeleteInput)}
+              onClick={() => {
+                setIsEditing(!isEditing)
+                setEditContent(comment.content)
+                setEditError('')
+                setEditPassword('')
+                setShowDeleteInput(false)
+              }}
+              className="text-xs text-gray-500 hover:text-gray-700"
+            >
+              수정
+            </button>
+            <button
+              onClick={() => {
+                setShowDeleteInput(!showDeleteInput)
+                setDeleteError('')
+                setIsEditing(false)
+              }}
               className="text-xs text-red-400 hover:text-red-600"
             >
               삭제
             </button>
           </div>
         </div>
-        <p className="text-sm text-gray-700 whitespace-pre-wrap">{escapeHtml(comment.content)}</p>
+
+        {isEditing ? (
+          <div className="mt-2 space-y-2">
+            <textarea
+              value={editContent}
+              onChange={e => setEditContent(e.target.value)}
+              rows={3}
+              maxLength={2000}
+              className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:border-blue-400 resize-y"
+            />
+            <div className="flex gap-2 items-center flex-wrap">
+              {!isAdmin && (
+                <input
+                  type="password"
+                  value={editPassword}
+                  onChange={e => setEditPassword(e.target.value)}
+                  placeholder="비밀번호"
+                  className="border border-gray-300 rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-400"
+                  onKeyDown={e => e.key === 'Enter' && handleEditSubmit()}
+                />
+              )}
+              {isAdmin && (
+                <span className="text-xs text-orange-500 font-medium">관리자 수정</span>
+              )}
+              <button
+                onClick={handleEditSubmit}
+                disabled={editSubmitting}
+                className="text-xs px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+              >
+                {editSubmitting ? '저장 중...' : '저장'}
+              </button>
+              <button
+                onClick={() => { setIsEditing(false); setEditError(''); setEditPassword('') }}
+                className="text-xs px-2 py-1 border border-gray-300 rounded hover:bg-gray-50"
+              >
+                취소
+              </button>
+              {editError && <span className="text-xs text-red-500">{editError}</span>}
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-700 whitespace-pre-wrap">{comment.content}</p>
+        )}
 
         {showDeleteInput && (
           <div className="mt-2 flex gap-2 items-center">
@@ -160,7 +248,7 @@ function CommentItem({ comment, depth, isAdmin, onReply, onDeleteComment }: Comm
           depth={depth + 1}
           isAdmin={isAdmin}
           onReply={onReply}
-          onDeleteComment={onDeleteComment}
+          onRefresh={onRefresh}
         />
       ))}
     </div>
@@ -280,8 +368,7 @@ export default function PostDetailPage() {
     }
   }
 
-  const handleDeleteComment = async (commentId: number) => {
-    // Refresh post data after comment deletion
+  const handleRefresh = async () => {
     await fetchPost()
   }
 
@@ -307,10 +394,10 @@ export default function PostDetailPage() {
       <div className="bg-white border border-gray-200 rounded-lg overflow-hidden mb-6">
         {/* Post header */}
         <div className="border-b border-gray-200 p-5">
-          <h1 className="text-xl font-bold text-gray-800 mb-3">{escapeHtml(post.title)}</h1>
+          <h1 className="text-xl font-bold text-gray-800 mb-3">{post.title}</h1>
           <div className="flex items-center justify-between text-sm text-gray-500">
             <div className="flex gap-4">
-              <span>작성자: <strong className="text-gray-700">{escapeHtml(post.author)}</strong></span>
+              <span>작성자: <strong className="text-gray-700">{post.author}</strong></span>
               <span>조회 {post.view_count}</span>
             </div>
             <span>{formatDate(post.created_at)}</span>
@@ -320,7 +407,7 @@ export default function PostDetailPage() {
         {/* Post content */}
         <div className="p-5">
           <p className="text-gray-700 text-sm leading-relaxed whitespace-pre-wrap">
-            {escapeHtml(post.content)}
+            {post.content}
           </p>
         </div>
 
@@ -399,7 +486,7 @@ export default function PostDetailPage() {
                 depth={0}
                 isAdmin={isAdmin}
                 onReply={handleReply}
-                onDeleteComment={handleDeleteComment}
+                onRefresh={handleRefresh}
               />
             ))
           )}
@@ -409,7 +496,7 @@ export default function PostDetailPage() {
         <div id="comment-form" className="border-t border-gray-200 p-4 bg-gray-50">
           {commentForm.replyTo && (
             <div className="mb-3 flex items-center gap-2 text-sm text-blue-600">
-              <span>↳ {escapeHtml(commentForm.replyTo)}님에게 답글</span>
+              <span>↳ {commentForm.replyTo}님에게 답글</span>
               <button
                 onClick={() => setCommentForm(prev => ({ ...prev, parentId: null, replyTo: null }))}
                 className="text-gray-400 hover:text-gray-600"
